@@ -8,3 +8,5 @@
 *.p12
 *.mobileprovision
 *.pem
+
+__pycache__/

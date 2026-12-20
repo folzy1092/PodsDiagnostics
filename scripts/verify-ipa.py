@@ -34,9 +34,24 @@ def verify(path):
         require(info["CFBundleShortVersionString"] and info["CFBundleVersion"], "version is missing")
         with archive.open(app + "PodsDiagnostics") as binary:
             header = binary.read(32)
-        require(len(header) == 32, "truncated executable")
-        magic, cpu = struct.unpack_from("<II", header)
-        require((magic, cpu) == (0xfeedfacf, 0x0100000c), "not a thin little-endian Mach-O arm64 executable")
+            require(len(header) == 32, "truncated executable")
+            magic, cpu, _, filetype, count, size, _, _ = struct.unpack("<8I", header)
+            require((magic, cpu, filetype) == (0xfeedfacf, 0x0100000c, 2), "not a thin arm64 executable")
+            require(0 < count <= 4096 and 8 * count <= size <= 1_048_576, "invalid Mach-O command table")
+            table = binary.read(size)
+        require(len(table) == size, "truncated Mach-O command table")
+        offset = 0
+        platforms = []
+        for _ in range(count):
+            require(offset + 8 <= size, "truncated Mach-O command header")
+            command, length = struct.unpack_from("<II", table, offset)
+            require(length >= 8 and length % 8 == 0 and offset + length <= size, "invalid Mach-O command length")
+            require(command != 0x1D, "executable has a code signature")
+            if command == 0x32:  # LC_BUILD_VERSION
+                require(length >= 24, "bad LC_BUILD_VERSION")
+                platforms.append(struct.unpack_from("<I", table, offset + 8)[0])
+            offset += length
+        require(offset == size and platforms == [2], "expected iOS device platform in Mach-O")
         print(f"Verified unsigned iPhoneOS arm64 IPA: {info['CFBundleShortVersionString']} ({info['CFBundleVersion']})")
 
 
