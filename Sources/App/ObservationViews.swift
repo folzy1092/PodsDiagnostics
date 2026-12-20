@@ -73,7 +73,14 @@ struct PrepareScreen: View {
                     ForEach(Symptom.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 Toggle("Слышно уже при старте", isOn: $already)
-                Toggle("Подтверждаю указанные условия", isOn: $ready).accessibilityIdentifier("p0-confirm")
+                Button { ready.toggle() } label: {
+                    Label("Подтверждаю указанные условия", systemImage: ready ? "checkmark.square.fill" : "square")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("p0-confirm")
+                .accessibilityValue(ready ? "Подтверждено" : "Не подтверждено")
+                .accessibilityAddTraits(ready ? .isSelected : [])
                 Button {
                     let actualMode: ListeningMode = connection == .disconnected && modeRetained != true ? .unknown : mode
                     var run = ObservationRun(mode: actualMode, side: side, connection: connection, plannedSeconds: seconds)
