@@ -19,11 +19,13 @@ final class DiarySmokeTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
 
-        let confirmed = app.switches["p0-confirm"]
-        reveal(confirmed, in: app)
-        confirmed.tap()
+        let confirmed = app.buttons["p0-confirm"]
         let begin = app.buttons["p0-begin"]
         reveal(begin, in: app)
+        XCTAssertFalse(begin.isEnabled)
+        XCTAssertTrue(confirmed.isHittable)
+        confirmed.tap()
+        XCTAssertTrue(confirmed.isSelected)
         XCTAssertTrue(begin.isEnabled)
         begin.tap()
 
@@ -37,7 +39,7 @@ final class DiarySmokeTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 5), .completed)
         let finish = app.buttons["p0-finish"]
         XCTAssertTrue(finish.waitForExistence(timeout: 12))
-        XCTAssertTrue(finish.isHittable)
+        reveal(finish, in: app)
         finish.tap()
 
         let unanswered = app.buttons["p0-save-unanswered"]
