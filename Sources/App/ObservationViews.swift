@@ -78,6 +78,9 @@ struct PrepareScreen: View {
                     let actualMode: ListeningMode = connection == .disconnected && modeRetained != true ? .unknown : mode
                     var run = ObservationRun(mode: actualMode, side: side, connection: connection, plannedSeconds: seconds)
                     run.conditions = conditions
+                    run.conditions.modeRetained = nil
+                    run.conditions.otherDevicesRuledOut = nil
+                    run.conditions.bothWorn = nil
                     if connection == .disconnected {
                         run.conditions.bothWorn = bothWorn; run.conditions.modeRetained = modeRetained
                         run.conditions.otherDevicesRuledOut = otherDevices
@@ -89,6 +92,15 @@ struct PrepareScreen: View {
             Section { DisclosureGroup("Добавить условия") { ConditionFields(conditions: $conditions) } }
         }
         .navigationTitle("Подготовка")
+        .onChange(of: conditions) { ready = false }
+        .onChange(of: already) { ready = false }
+        .onChange(of: symptom) { ready = false }
+        .onChange(of: side) { ready = false }
+        .onChange(of: connection) { ready = false }
+        .onChange(of: seconds) { ready = false }
+        .onChange(of: bothWorn) { ready = false }
+        .onChange(of: modeRetained) { ready = false }
+        .onChange(of: otherDevices) { ready = false }
         .onAppear {
             guard !initialized else { return }; initialized = true
             if let copy = diary.takeRepeatDraft(for: id) {
