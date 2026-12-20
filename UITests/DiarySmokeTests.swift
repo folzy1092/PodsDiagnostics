@@ -27,7 +27,14 @@ final class DiarySmokeTests: XCTestCase {
         XCTAssertTrue(begin.isEnabled)
         begin.tap()
 
-        // The real five-second stabilization runs before the measurement controls.
+        // A UIKit touch-down must remain disabled until the real five-second stabilization ends.
+        let mark = app.buttons["p0-mark"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 10))
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: mark)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 12), .completed)
+        mark.tap()
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Затихло"), object: mark)
+        XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 5), .completed)
         let finish = app.buttons["p0-finish"]
         XCTAssertTrue(finish.waitForExistence(timeout: 12))
         XCTAssertTrue(finish.isHittable)
