@@ -49,6 +49,8 @@ jobs:
           dir="$(find "$PWD" -type f -name xcodegen -perm -111 -print -quit)"
           test -n "$dir"
           echo "$(dirname "$dir")" >> "$GITHUB_PATH"
+      - name: Run packaging verification tests
+        run: python3 -m unittest discover -s scripts
       - name: Run simulator tests and package unsigned device IPA
         run: bash scripts/build-ios.sh
       - name: Upload private build

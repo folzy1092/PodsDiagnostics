@@ -1,0 +1,43 @@
+import XCTest
+
+final class DiarySmokeTests: XCTestCase {
+    @MainActor
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<4 {
+            if element.exists && element.isHittable { return }
+            app.swipeUp()
+        }
+        XCTAssertTrue(element.exists && element.isHittable)
+    }
+
+    @MainActor
+    func testObservationCanBeSavedWithoutOpeningAudio() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let start = app.buttons["p0-start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        start.tap()
+
+        let confirmed = app.switches["p0-confirm"]
+        reveal(confirmed, in: app)
+        confirmed.tap()
+        let begin = app.buttons["p0-begin"]
+        reveal(begin, in: app)
+        XCTAssertTrue(begin.isEnabled)
+        begin.tap()
+
+        // The real five-second stabilization runs before the measurement controls.
+        let finish = app.buttons["p0-finish"]
+        XCTAssertTrue(finish.waitForExistence(timeout: 12))
+        XCTAssertTrue(finish.isHittable)
+        finish.tap()
+
+        let unanswered = app.buttons["p0-save-unanswered"]
+        reveal(unanswered, in: app)
+        unanswered.tap()
+        XCTAssertTrue(app.navigationBars["Результат"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+}

@@ -35,6 +35,18 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.folzy.PodsDiagnostics.Tests
         TARGETED_DEVICE_FAMILY: "1"
+  PodsDiagnosticsUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: PodsDiagnostics
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.folzy.PodsDiagnostics.UITests
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
   PodsDiagnostics:
     build:
@@ -43,3 +55,4 @@ schemes:
     test:
       targets:
         - PodsDiagnosticsTests
+        - PodsDiagnosticsUITests
