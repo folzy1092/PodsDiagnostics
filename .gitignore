@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+.build-release/
+.build-ci/
+*.xcodeproj/
+*.xcresult/
+*.ipa
+*.p12
+*.mobileprovision
+*.pem

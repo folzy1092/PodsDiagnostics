@@ -1,0 +1,67 @@
+name: Pods Diagnostics iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/build-requests/ios.txt]
+permissions:
+  contents: read
+concurrency:
+  group: pods-diagnostics-ios
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify explicit build request
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          ACTOR: ${{ github.actor_id }}
+          OWNER: ${{ github.repository_owner_id }}
+        run: |
+          set -euo pipefail
+          [[ "$ACTOR" == "$OWNER" ]]
+          [[ "$(git rev-parse HEAD^)" == "$BEFORE" ]]
+          [[ "$(git diff-tree --no-commit-id -r --name-only HEAD)" == '.github/build-requests/ios.txt' ]]
+          [[ "$(cat .github/build-requests/ios.txt)" == "$BEFORE" ]]
+          git checkout --detach "$BEFORE"
+      - name: Install pinned XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          mkdir -p "$RUNNER_TEMP/pods-xcodegen"
+          cd "$RUNNER_TEMP/pods-xcodegen"
+          curl --proto '=https' --tlsv1.2 --fail --show-error --location --retry 2 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.45.0/xcodegen.zip -o xcodegen.zip
+          echo 'fb55d430229e0c00c4c354e682f2ac86f413f28468fbf83cd8b85d0a703a0fdb  xcodegen.zip' | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          dir="$(find "$PWD" -type f -name xcodegen -perm -111 -print -quit)"
+          test -n "$dir"
+          echo "$(dirname "$dir")" >> "$GITHUB_PATH"
+      - name: Run simulator tests and package unsigned device IPA
+        run: bash scripts/build-ios.sh
+      - name: Upload private build
+        uses: actions/upload-artifact@v4
+        with:
+          name: PodsDiagnostics-iOS
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            .build-release/PodsDiagnostics.ipa
+            .build-release/SHA256SUMS
+            .build-release/source.txt
+            .build-release/toolchain.txt
+            .build-release/platform.txt
+            .build-release/tests.json
