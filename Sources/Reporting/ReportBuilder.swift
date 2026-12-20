@@ -27,7 +27,7 @@ struct ObservationStats {
     /// Call separately by physical side, experimental condition and symptom. Never create cross-run pairs.
     mutating func add(_ run: ObservationRun, symptom: Symptom) {
         guard Self.measurable(run) else { return }; let t = run.observedSeconds; validSeconds += t
-        let eligible = run.marks.filter { ($0.symptom == symptom || $0.symptom == .both) && $0.source == "manual" && $0.excludedReason == nil && $0.startSec.isFinite && (0...t).contains($0.startSec) }
+        let eligible = run.marks.filter { $0.symptom.lanes.contains(symptom) && $0.source == "manual" && $0.excludedReason == nil && $0.startSec.isFinite && (0...t).contains($0.startSec) }
         clicks += eligible.filter { $0.kind == .click }.count
         let series = eligible.filter { $0.kind == .series }.sorted { $0.startSec < $1.startSec }; seriesCount += series.count
         var unionEnd = 0.0, previous: ObservationMark?
@@ -46,13 +46,32 @@ struct ObservationStats {
 }
 struct ReportGroup: Hashable {
     var mode: ListeningMode, side: SymptomSide, connection: ConnectionState, capture: Bool
-    init(_ r: ObservationRun) { mode = r.mode; side = r.side; connection = r.connection; capture = r.type == .capture }
-    var label: String { [mode.label, side.label, connection.label, capture ? "С записью" : "Без записи"].joined(separator: " · ") }
+    private let conditions: ControlConditions
+    init(_ r: ObservationRun) { self.init(r, sessionFirmware: nil) }
+    init(_ r: ObservationRun, sessionFirmware: String?) {
+        mode = r.mode; side = r.side; connection = r.connection; capture = r.type == .capture
+        conditions = ControlConditions(r, sessionFirmware: sessionFirmware)
+    }
+    var label: String {
+        ([mode.label, side.label, connection.label, capture ? "С записью" : "Без записи"] + conditions.details).joined(separator: " · ")
+    }
 }
 private struct ControlConditions: Hashable {
     let side: SymptomSide, type: ExperimentType, connection: ConnectionState, modeSource: String
     let room: String, tip: String, firmware: String, fan: String, movement: String, timeOut: String
     let worn: Bool?, retained: Bool?, otherDevicesRuledOut: Bool?
+    var details: [String] {
+        var result = [String]()
+        for (label, value) in [("Помещение", room), ("Насадка", tip), ("Прошивка", firmware),
+                               ("Вентилятор", fan), ("Движение", movement), ("Вне кейса", timeOut)] where !value.isEmpty {
+            result.append(label + ": " + value)
+        }
+        for (label, value) in [("Оба надеты", worn), ("Режим сохранён", retained), ("Другие устройства исключены", otherDevicesRuledOut)] {
+            if let value { result.append(label + (value ? ": да" : ": нет")) }
+        }
+        if modeSource != "manual" { result.append("Источник режима: " + modeSource) }
+        return result
+    }
     init(_ r: ObservationRun, sessionFirmware: String?) {
         func norm(_ s: String) -> String { s.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() }
         side = r.side; type = r.type; connection = r.connection; modeSource = r.modeSource; let c = r.conditions
@@ -74,7 +93,7 @@ enum ReportBuilder {
         if !confirmed.isEmpty && confirmed.allSatisfy({ $0.confirmation == .silent }) {
             lines.append("За \(num(confirmed.reduce(0){$0+$1.observedSeconds})) с симптом воспроизвести не удалось.")
         }
-        let groups = Dictionary(grouping: runs, by: ReportGroup.init)
+        let groups = Dictionary(grouping: runs) { ReportGroup($0, sessionFirmware: session.firmware) }
         for key in groups.keys.sorted(by: { $0.label < $1.label }) {
             let group = groups[key] ?? [], checked = group.filter { $0.phase == .saved && $0.confirmation != nil && $0.observedSeconds > 0 }
             let heard = checked.filter { $0.confirmation == .marked || $0.confirmation == .missed }.count
@@ -103,13 +122,14 @@ enum ReportBuilder {
         for observed in confirmed {
             let key = ControlConditions(observed,sessionFirmware:session.firmware); guard displayed.insert(key).inserted else { continue }
             let peers = strata[key] ?? []; guard let first = peers.first else { continue }
+            let context = ([first.side.label, first.connection.label, first.type == .capture ? "С записью" : "Без записи"] + key.details).joined(separator: " · ")
             let control = peers.filter { $0.mode == .off }, active = peers.filter { [.anc,.transparency,.adaptive].contains($0.mode) }
             let repeats = active.filter { r in r.confirmation == .marked && r.marks.contains { m in [.crackle,.both].contains(m.symptom) && m.kind != .transition && m.excludedReason == nil && m.source == "manual" } }
-            if !active.isEmpty && control.isEmpty { lines.append("Нужен контрольный прогон «Выкл.» в тех же условиях (\(first.side.label), \(first.connection.label)).") }
+            if !active.isEmpty && control.isEmpty { lines.append("Нужен контрольный прогон «Выкл.» в тех же условиях (\(context)).") }
             if key.retained != false && key.modeSource == "manual" && repeats.count >= 2 && !control.isEmpty && control.allSatisfy({ $0.confirmation == .silent }) {
-                lines.append("\(first.side.label), \(first.connection.label): в этой серии треск отмечен при работе с окружающим звуком. В режиме «Выкл.» за \(num(control.reduce(0){$0+$1.observedSeconds})) с ты его не отметил.")
+                lines.append("\(context): в этой серии треск отмечен при работе с окружающим звуком. В режиме «Выкл.» за \(num(control.reduce(0){$0+$1.observedSeconds})) с ты его не отметил.")
             }
-            if repeats.count >= 2 && [.left,.right].contains(first.side) { lines.append("Повторился односторонний треск. Можно передать наблюдения в сервис.") }
+            if repeats.count >= 2 && [.left,.right].contains(first.side) { lines.append("\(context). Повторился односторонний треск. Можно передать наблюдения в сервис.") }
         }
         if confirmed.contains(where: { $0.connection == .disconnected && [.marked,.missed].contains($0.confirmation) }) {
             lines.append("Звук отмечен при вручную указанном отключении Bluetooth на iPhone. Это не исключает связь с другим устройством, если ее не проверяли.")
@@ -135,10 +155,17 @@ enum ReportBuilder {
             // Do not share device/port IDs, filenames, local app UUIDs or raw routes. Numbers below are ordinal positions within this export.
             let out = ExportJournal(session); let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted,.sortedKeys]; e.dateEncodingStrategy = .iso8601; return try e.encode(out)
         case .csv:
-            var rows = [["run","mode","side","connection","experiment","symptom","event","start_s","end_s","incomplete_start","incomplete_end","source","excluded_reason","note"]]
-            for (index,r) in session.runs.enumerated() { for mark in r.marks {
-                rows.append([String(index+1),r.mode.label,r.side.label,r.connection.label,r.type.rawValue,mark.symptom.label,mark.kind.rawValue,String(mark.startSec),mark.endSec.map { String($0) } ?? "",String(mark.incompleteStart),String(mark.incompleteEnd),mark.source,mark.excludedReason ?? "",r.conditions.note])
-            } }; return Data((rows.map { $0.map(csvField).joined(separator:",") }.joined(separator:"\r\n")+"\r\n").utf8)
+            var rows = [["run","mode","side","connection","experiment","symptom","event","start_s","end_s","incomplete_start","incomplete_end","source","excluded_reason","note","observed_s","confirmation","stop_reason","phase"]]
+            for (index,r) in session.runs.enumerated() {
+                let run = [String(index+1),r.mode.label,r.side.label,r.connection.label,r.type.rawValue]
+                let details = [r.conditions.note, String(r.observedSeconds), r.confirmation?.rawValue ?? "", r.stopReason?.rawValue ?? "", r.phase.rawValue]
+                if r.marks.isEmpty { rows.append(run + Array(repeating: "", count: 8) + details) }
+                for mark in r.marks {
+                    let fields = [mark.symptom.label,mark.kind.rawValue,String(mark.startSec),mark.endSec.map { String($0) } ?? "",
+                                  String(mark.incompleteStart),String(mark.incompleteEnd),mark.source,mark.excludedReason ?? ""]
+                    rows.append(run + fields + details)
+                }
+            }; return Data((rows.map { $0.map(csvField).joined(separator:",") }.joined(separator:"\r\n")+"\r\n").utf8)
         }
     }
     static func csvField(_ field: String) -> String {
