@@ -11,8 +11,12 @@ build="$root/.build-ci"
 out="$root/.build-release"
 mkdir -p "$build" "$out"
 command -v xcodegen >/dev/null
-xcodegen --version | grep -E '(^|[[:space:]])2\.45\.0$'
+generator="$(xcodegen --version)"
+if [[ "${CI:-}" == true || "${GITHUB_ACTIONS:-}" == true ]]; then
+  grep -Eq '(^|[[:space:]])2\.45\.0$' <<<"$generator"
+fi
 xcodebuild -version | tee "$out/toolchain.txt"
+printf 'XcodeGen %s\n' "$generator" | tee -a "$out/toolchain.txt"
 printf 'iPhoneOS SDK %s\n' "$(xcrun --sdk iphoneos --show-sdk-version)" | tee -a "$out/toolchain.txt"
 xcodegen generate --spec project.yml
 common=(-project PodsDiagnostics.xcodeproj -scheme PodsDiagnostics CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=)
