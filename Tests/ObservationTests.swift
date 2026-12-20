@@ -21,6 +21,51 @@ final class ObservationTests: XCTestCase {
         let c = Clock(), e = engine(c,seconds:30); e.start(alreadyHearing:.hum); c.t = 35; e.tick(); XCTAssertEqual(e.run.marks.count,1); XCTAssertEqual(e.run.marks[0].kind,.transition); try e.confirm(.silent)
         var a = ObservationStats(); a.add(e.run,symptom:.hum); XCTAssertEqual(a.starts,0); XCTAssertEqual(a.coveredSeconds,0)
     }
+    func testCombinedClickNeverBecomesOther() {
+        var r = measured([],30)
+        r.confirmation = .marked
+        r.marks = [.init(symptom: .both, kind: .click, startSec: 4)]
+        for symptom in [Symptom.crackle, .hum, .other] {
+            var stats = ObservationStats()
+            stats.add(r, symptom: symptom)
+            XCTAssertEqual(stats.clicks, symptom == .other ? 0 : 1)
+        }
+        XCTAssertFalse(ReportBuilder.serviceText(session([r])).contains("Другое"))
+    }
+
+    func testGroupRequiresMatchingConditions() {
+        var a = measured([(1, 5)], 60)
+        a.conditions.room = "Кухня"
+        var b = measured([], 60)
+        b.conditions.room = " кухня "
+        XCTAssertEqual(ReportGroup(a), ReportGroup(b))
+        b.conditions.room = "Зал"
+        XCTAssertNotEqual(ReportGroup(a), ReportGroup(b))
+        let text = ReportBuilder.summary(session([a,b]))
+        XCTAssertFalse(text.contains("120,0 с"))
+        XCTAssertTrue(text.contains("Помещение: кухня"))
+        XCTAssertTrue(text.contains("Помещение: зал"))
+        b.conditions = a.conditions
+        b.conditions.bothWorn = false
+        XCTAssertNotEqual(ReportGroup(a), ReportGroup(b))
+        b.conditions = a.conditions
+        b.conditions.rightTip = "L"
+        XCTAssertNotEqual(ReportGroup(a), ReportGroup(b))
+    }
+
+    func testCSVPreservesSilentAndUnknownRunsWithoutInventingEvents() throws {
+        let silent = measured([], 60)
+        var unknown = measured([], 13)
+        unknown.confirmation = nil
+        unknown.phase = .review
+        let csv = try ReportBuilder.export(session([silent, unknown]), format: .csv)
+        let rows = String(decoding: csv, as: UTF8.self).components(separatedBy: "\r\n").filter { !$0.isEmpty }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows[1].contains("\"60.0\",\"silent\""))
+        XCTAssertTrue(rows[2].contains("\"13.0\",\"\""))
+        XCTAssertTrue(rows.allSatisfy { $0.components(separatedBy: "\",\"").count == 18 })
+    }
+
     func testControlT01() {
         let r = measured([(2,7),(12,17),(22,27),(32,37)],40); var a = ObservationStats(); a.add(r,symptom:.crackle)
         XCTAssertEqual(a.durations,[5,5,5,5]); XCTAssertEqual(a.pauses,[5,5,5]); XCTAssertEqual(a.periods,[10,10,10]); XCTAssertEqual(a.medianPeriod,10); XCTAssertEqual(a.medianDuration,5); XCTAssertEqual(a.medianPause,5); XCTAssertEqual(a.mad,0); XCTAssertEqual(a.rate,6); XCTAssertEqual(a.fraction,0.5)

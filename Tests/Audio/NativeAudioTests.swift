@@ -1,9 +1,10 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import XCTest
 import AVFAudio
 @testable import PodsDiagnostics
 
 final class NativeAudioTests: XCTestCase {
+    #if os(iOS)
     // Real controller boundary, simulated OS approval callback. No actual OS permission or audio activation.
     @MainActor
     func testCancellingPendingPermissionDoesNotStartCaptureWhenApprovalArrives() async {
@@ -21,6 +22,8 @@ final class NativeAudioTests: XCTestCase {
         XCTAssertEqual(controller.phase, .idle)
         XCTAssertFalse(controller.hasRouteLog); XCTAssertNil(controller.reviewURL)
     }
+
+    #endif
 
     // Only locally generated stereo samples. Verify the app's actual writer/reader, not a fixture WAV parser.
     func testSyntheticStereoPCM16RoundTripTracksGapAndClosesTwice() async throws {

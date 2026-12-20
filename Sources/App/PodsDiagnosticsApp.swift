@@ -84,7 +84,7 @@ final class DiaryModel: ObservableObject {
 
     private func replaceLast(_ next: Destination) {
         if !path.isEmpty { path.removeLast() }
-        path.append(next)
+        if path.last != next { path.append(next) }
     }
 
     @discardableResult private func persist() -> Bool {
@@ -138,13 +138,29 @@ final class DiaryModel: ObservableObject {
         pausedBySystem = true; stop(reason)
     }
 
+    func review(_ run: ObservationRun, in id: UUID) {
+        guard engine == nil, let base = session(id), base.runs.contains(run),
+              run.phase == .review, run.confirmation == nil else { return }
+        current = base
+        engine = ObservationEngine(run: run)
+        pausedBySystem = false
+        awaitingPersistence = false
+        path.append(.observation(id))
+    }
+
     func finish(id: UUID, confirmation: Confirmation, conditions: RunConditions, repeatSame: Bool = false) {
         guard let e = engine else { return }
         do {
             objectWillChange.send()
             e.run.conditions = conditions
-            if e.phase != .saved { try e.confirm(confirmation) }
-            guard persist() else { return }
+            try e.confirm(confirmation)
+            guard persist() else {
+                // Keep the check-pointed review editable when the write fails.
+                e.run.phase = .review
+                e.run.confirmation = nil
+                awaitingPersistence = false
+                return
+            }
             restoreIdle(); engine = nil; pausedBySystem = false
             repeatSessionID = repeatSame ? id : nil; repeatDraft = repeatSame ? e.run : nil
             replaceLast(repeatSame ? .preparation(id) : .result(id))
@@ -154,7 +170,7 @@ final class DiaryModel: ObservableObject {
     func finishWithoutAnswer(id: UUID, conditions: RunConditions, repeatSame: Bool = false) {
         guard let e = engine, e.phase == .review else { return }
         e.run.conditions = conditions
-        guard persist() else { return }
+        guard persist() else { awaitingPersistence = false; return }
         repeatSessionID = repeatSame ? id : nil; repeatDraft = repeatSame ? e.run : nil
         restoreIdle(); engine = nil; pausedBySystem = false; replaceLast(repeatSame ? .preparation(id) : .result(id))
     }

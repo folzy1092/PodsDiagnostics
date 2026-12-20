@@ -89,7 +89,9 @@ final class PodsAudioController: ObservableObject {
     }
     private func routeChanged(_ reason: UInt) {
         let s = session(), out = s.currentRoute.outputs.map(\.uid)
-        if requestedToneUIDs != out { toneRouteConfirmed = false; pendingToneOutputName = nil }
+        if requestedToneUIDs != out || reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+            toneRouteConfirmed = false; pendingToneOutputName = nil; confirmedSide = nil; probeSide = nil
+        }
         if confirmedOutputIDs != out { confirmedSide = nil; probeSide = nil }
         guard active && isBusy && phase != .stopping else { return }
         snapshot("Изменение маршрута: " + String(reason))
@@ -157,7 +159,8 @@ final class PodsAudioController: ObservableObject {
     }
     func startCapture(_ input: AudioInputChoice, probeOnly: Bool = false) {
         guard !isBusy, reviewURL == nil else { return }
-        confirmedSide = nil; probeSide = nil; listen()
+        resetToneCheck()
+        listen()
         let generation = gate.begin(); verified = VerifiedAudioSource()
         date = Date(); begun = clock; recordID = UUID(); wanted = input; self.probeOnly = probeOnly
         frozenContext = context; didConfirmInput = false; saved = nil; marks = []; openMark = nil
@@ -182,7 +185,11 @@ final class PodsAudioController: ObservableObject {
     }
     private func beginCapture(_ generation: UUID) async throws {
         let s = session()
+        #if compiler(>=6.2)
+        var opts: AVAudioSession.CategoryOptions = wanted == .phone ? [] : [.allowBluetoothHFP]
+        #else
         var opts: AVAudioSession.CategoryOptions = wanted == .phone ? [] : [.allowBluetooth]
+        #endif
         if wanted == .highQuality {
             #if compiler(>=6.2)
             if #available(iOS 26, *) { opts.insert(.bluetoothHighQualityRecording) }
@@ -237,7 +244,11 @@ final class PodsAudioController: ObservableObject {
             try await writer.open()
         }
         guard token == generation, !Task.isCancelled else { return }
-        guard inputOK() else { throw AudioDiagnosticError.reason("Маршрут изменился до старта.") }
+        guard inputOK(), hqOK(), currentOutputIDs == s.currentRoute.outputs.map(\.uid),
+              s.sampleRate == rate, s.inputNumberOfChannels == channels,
+              node.outputFormat(forBus: 0) == format else {
+            throw AudioDiagnosticError.reason("Маршрут или формат изменился до старта.")
+        }
         // Input-only graph. No connection to mixer/output and no microphone monitoring.
         node.installTap(onBus: 0, bufferSize: 1024, format: format, block: CaptureFIFO.tap(ring)); tapInstalled = true
         eng.prepare(); try eng.start()
@@ -246,7 +257,7 @@ final class PodsAudioController: ObservableObject {
         while token == generation, !Task.isCancelled {
             try await Task.sleep(nanoseconds: 50_000_000)
             guard token == generation else { break }
-            guard inputOK(), hqOK(), currentOutputIDs == s.currentRoute.outputs.map(\.uid), s.sampleRate == rate else {
+            guard inputOK(), hqOK(), currentOutputIDs == s.currentRoute.outputs.map(\.uid), s.sampleRate == rate, s.inputNumberOfChannels == channels else {
                 snapshot("Несовпадение маршрута"); throw AudioDiagnosticError.reason("Вход или выход изменился. Попытка остановлена.")
             }
             if ring.invalid.load(ordering: .acquiring) { throw AudioDiagnosticError.reason("Формат или часы входа изменились.") }
@@ -335,15 +346,28 @@ final class PodsAudioController: ObservableObject {
     }
     func discard() {
         if isBusy { deleteOnFinish = true; stop(reason: "Попытка отменена", drain: false); return }
+        if let reviewURL, saved == nil, FileManager.default.fileExists(atPath: reviewURL.path) {
+            do { try FileManager.default.removeItem(at: reviewURL) }
+            catch { status = "Не удалось удалить временную запись. Повтори удаление."; return }
+        }
         gate.retireReview(); analysisWork?.cancel(); analysisWork = nil
-        if let reviewURL, saved == nil { try? FileManager.default.removeItem(at: reviewURL) }
         reviewURL = nil; reportURL = nil; analysis = nil; saved = nil; marks = []; phase = .idle
+        resetToneCheck()
+    }
+
+    func resetToneCheck() {
+        if phase == .playing { stop(reason: "Проверка каналов завершена", drain: false) }
+        guard phase == .idle else { return }
+        confirmedSide = nil; probeSide = nil; confirmedOutputIDs = []
+        requestedToneUIDs = []; pendingToneOutputName = nil; toneRouteConfirmed = false
+        rattleTimes = []; logs = []; routeText = "Маршрут пока не проверен"
+        status = "Маршрут пока не проверен"; elapsed = 0; permissionDenied = false
     }
 
     // A2DP/LE also includes loudspeakers. Route type alone never authorizes a tone.
     func prepareToneRoute() {
         guard phase == .idle, reviewURL == nil else { return }
-        listen(); confirmedSide = nil; probeSide = nil; toneRouteConfirmed = false; pendingToneOutputName = nil
+        resetToneCheck(); listen()
         requestedToneUIDs = []; logs = []; begun = clock; inFlightTone = .probe
         let s = session()
         defer { if active { try? s.setActive(false, options: .notifyOthersOnDeactivation); active = false }; inFlightTone = nil }
@@ -419,6 +443,7 @@ private struct SavedAudioMetadata: Codable {
     let duration: Double, calibration: AudioSpan, observation: AudioSpan?
     let firstBufferOffsetFromRequestSeconds: Double?, approximateSync: Bool
     let missing: [AudioSpan], droppedBufferCount: Int, overloadedSamplesBeforeConversion: Int
+    let hideNoise: Bool
     let stopReason: String, marks: [AudioManualMark], detector: AudioDetectorParameters, summaries: [SavedChannelSummary]
 }
 extension PodsAudioController {
@@ -434,7 +459,7 @@ extension PodsAudioController {
             .write(to: url, options: [.atomic, .completeFileProtection])
         return url
     }
-    func keepRecording() throws -> URL {
+    func keepRecording(hideNoise: Bool = true) throws -> URL {
         if let saved { return saved.wavURL }
         guard phase == .review, let reviewURL else { throw AudioDiagnosticError.reason("Нет записи для сохранения.") }
         guard let analysis else { throw AudioDiagnosticError.reason("Дождись завершения анализа.") }
@@ -444,7 +469,7 @@ extension PodsAudioController {
         try fm.createDirectory(at: transaction, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
         defer { if fm.fileExists(atPath: transaction.path) { try? fm.removeItem(at: transaction) } }
         let summary = analysis.channels.map { c in SavedChannelSummary(clippedSamples: c.clippedSamples, rawPeaks: c.peaks,
-            candidatePeaks: c.candidates, groups: c.groups, matches: PodsSignal.matches(peaks: c.candidates, marks: marks, duration: elapsed)) }
+            candidatePeaks: c.candidates, groups: c.groups, matches: PodsSignal.matches(peaks: c.candidates, marks: marks, duration: elapsed, hideNoise: hideNoise, gaps: analysis.gaps)) }
         let meta = SavedAudioMetadata(schemaVersion: 1, id: recordID, created: date, actualOS: UIDevice.current.systemVersion,
             build: Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "?", requestedInput: wanted,
             context: frozenContext, verifiedCaptureRoute: verified.route, routeEvents: logs, sampleRate: actualRate, channels: actualChannels,
@@ -453,7 +478,7 @@ extension PodsAudioController {
             duration: elapsed, calibration: .init(start: 0, end: min(5,elapsed)), observation: elapsed > 5 ? .init(start: 5, end: elapsed) : nil,
             firstBufferOffsetFromRequestSeconds: firstHost >= begun && begun > 0 ? AVAudioTime.seconds(forHostTime: firstHost-begun) : nil,
             approximateSync: !synchronizationExact, missing: tick.gaps, droppedBufferCount: tick.dropped,
-            overloadedSamplesBeforeConversion: tick.clipped, stopReason: lastStop, marks: marks, detector: detector, summaries: summary)
+            overloadedSamplesBeforeConversion: tick.clipped, hideNoise: hideNoise, stopReason: lastStop, marks: marks, detector: detector, summaries: summary)
         try sortedJSON(meta).write(to: transaction.appendingPathComponent("capture.json"), options: [.atomic,.completeFileProtection])
         try fm.copyItem(at: reviewURL, to: transaction.appendingPathComponent("capture.wav"))
         try fm.moveItem(at: transaction, to: final)

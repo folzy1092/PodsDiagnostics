@@ -168,11 +168,17 @@ private struct SavedCaptureDetail: View {
             parts.append("Подтверждено на первом буфере. Вход: " + inputs.joined(separator: ", ") + ". Выход: " + outputs.joined(separator: ", "))
         } else { parts.append("Маршрут записи не подтвержден. Последующие события не определяют источник WAV.") }
         if let marks = dict["marks"] as? [[String: Any]] { parts.append("Ручных меток (включая помехи): " + String(marks.count)) }
+        if let filtered = dict["hideNoise"] as? Bool {
+            parts.append(filtered ? "Пики рядом с помехами исключены" : "Пики рядом с помехами учтены")
+        }
         if let channels = dict["summaries"] as? [[String: Any]] {
             for (i,c) in channels.enumerated() {
                 let peaks = (c["candidatePeaks"] as? [Double])?.count ?? 0
                 parts.append("Канал " + String(i+1) + ": возможных импульсов " + String(peaks))
                 if let matches = c["matches"] as? [String:Int] {
+                    if let excluded = matches["excludedMarks"], excluded > 0 {
+                        parts.append("В пропусках или за границами записи: " + String(excluded))
+                    }
                     parts.append("Совпавших меток: " + String(matches["matchedMarks"] ?? 0) + ", без совпадений: " + String(matches["unmatchedMarks"] ?? 0))
                 }
             }

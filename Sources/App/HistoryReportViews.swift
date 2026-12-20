@@ -78,6 +78,9 @@ struct ResultScreen: View {
                                 if let reason = run.stopReason { Text(reason.label) }
                                 if !run.conditions.note.isEmpty { Text(run.conditions.note) }
                                 MarksList(marks: run.marks)
+                                if run.phase == .review && run.confirmation == nil {
+                                    Button("Проверить и подтвердить результат") { diary.review(run, in: id) }
+                                }
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(run.mode.label).font(.headline)
@@ -162,7 +165,7 @@ struct ReportExportScreen: View {
             Section("Список файлов до отправки") {
                 Label("Наблюдения.txt · UTF-8", systemImage: "doc.plaintext")
                 Toggle("Данные.json · вся серия", isOn: $json)
-                Toggle("Метки.csv · события", isOn: $csv)
+                Toggle("Метки.csv · прогоны и события", isOn: $csv)
             }
             Section {
                 Button { share() } label: { Label("Поделиться выбранными файлами", systemImage: "square.and.arrow.up") }

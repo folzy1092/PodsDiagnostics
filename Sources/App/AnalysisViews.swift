@@ -6,7 +6,8 @@ struct AnalysisSections: View {
     let parameters: AudioDetectorParameters
     @State private var channelIndex = 0
     @State private var low = false
-    @State private var hideNoise = true
+    @Binding var hideNoise: Bool
+    let saved: Bool
     var body: some View {
         if result.channels.indices.contains(channelIndex) {
             let channel = result.channels[channelIndex]
@@ -32,9 +33,9 @@ struct AnalysisSections: View {
                     let label = mark.kind == .noise ? "Помеха" : mark.kind == .click ? "Один щелчок" : "Серия"
                     Text(label + " · " + uiSeconds(mark.start) + (mark.end.map { " → " + uiSeconds($0) } ?? "") + (mark.incomplete ? " · неполная граница" : ""))
                 }
-                Toggle("Не учитывать пики рядом с помехой", isOn: $hideNoise)
-                if let match = PodsSignal.matches(peaks: channel.candidates, marks: marks, duration: result.duration, hideNoise: hideNoise) {
-                    Text("Совпавших меток: \(match.matchedMarks). Без совпадения: \(match.unmatchedMarks). Пиков вне отметок: \(match.outsidePeaks). Рядом с касанием: \(match.nearTouch).")
+                Toggle("Не учитывать пики рядом с помехой", isOn: $hideNoise).disabled(saved)
+                if let match = PodsSignal.matches(peaks: channel.candidates, marks: marks, duration: result.duration, hideNoise: hideNoise, gaps: result.gaps) {
+                    Text("Совпавших меток: \(match.matchedMarks). Без совпадения: \(match.unmatchedMarks). В пропусках или за границами записи: \(match.excludedMarks). Пиков вне отметок: \(match.outsidePeaks). Рядом с касанием: \(match.nearTouch).")
                 } else { Text("Сопоставление недоступно: нужна запись после калибровки и хотя бы одна метка звука.") }
             }
             Section("Что осталось неизвестным") {
