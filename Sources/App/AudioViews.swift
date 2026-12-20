@@ -29,7 +29,12 @@ struct CaptureScreen: View {
             if audio.isBusy || audio.phase == .review || !audio.routeText.isEmpty {
                 Section("Фактическое состояние") {
                     Text(audio.status)
-                    if !audio.routeText.isEmpty { Text(audio.routeText).font(.footnote).textSelection(.enabled) }
+                    if audio.phase == .review {
+                        if let route = audio.verifiedCaptureRoute {
+                            Text("Источник WAV подтвержден на первом буфере. Вход: " + route.inputs.joined(separator: ", ") + ". Выход: " + route.outputs.joined(separator: ", ")).font(.footnote)
+                        } else { Text("Источник WAV не проверен.").font(.footnote) }
+                        if !audio.routeText.isEmpty { Text("Последнее событие маршрута (не источник WAV): " + audio.routeText).font(.caption) }
+                    } else if !audio.routeText.isEmpty { Text(audio.routeText).font(.footnote).textSelection(.enabled) }
                     if audio.phase == .recording || audio.phase == .calibration {
                         Text(audio.phase == .calibration ? "Калибровка тишины" : "Идет запись").font(.headline)
                         Text("Время файла: " + uiSeconds(audio.elapsed)).monospacedDigit()
@@ -87,14 +92,18 @@ struct CaptureScreen: View {
                     Button("Перейти к тесту без записи") { audio.discard(); diary.newTest() }
                         .disabled(!diary.storageReady || (audio.reviewURL != nil && !kept))
                     NavigationLink(value: Destination.audioHistory) { Text("Сохраненные аудиопроверки") }
+                        .disabled(audio.reviewURL != nil && !kept)
                 }
             }
         }
         .navigationTitle("Запись и спектр")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(audio.isBusy || (audio.reviewURL != nil && !kept))
+        .onAppear { kept = audio.reportURL != nil }
         .onDisappear {
-            if audio.isBusy { audio.stop() }
-            audio.discard()
+            // Unexpected navigation must release the microphone, but not silently delete
+            // an unsaved review. Normal navigation is locked until the explicit decision.
+            if audio.isBusy { audio.stop() } else if kept { audio.discard() }
         }
         .sheet(item: $share, onDismiss: { ExportFiles.clean(shareDir); shareDir = nil }) { item in
             SystemShareSheet(batch: item) { share = nil }

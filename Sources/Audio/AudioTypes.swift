@@ -80,3 +80,32 @@ enum AudioPolicy {
         return side == .left ? (signal, zero) : (zero, signal)
     }
 }
+
+
+// A consumed permission callback or a route loss can only act on the live attempt.
+// Read by the controller on MainActor, independently testable without a microphone.
+struct AudioAttemptGate {
+    enum PermissionAction { case stale, denied, start }
+    private(set) var generation = UUID()
+    private(set) var live = false
+    mutating func begin() -> UUID { generation = UUID(); live = true; return generation }
+    mutating func stop() -> Bool {
+        guard live else { return false }; live = false; generation = UUID(); return true
+    }
+    mutating func retireReview() { generation = UUID(); live = false }
+    mutating func permission(_ id: UUID, granted: Bool) -> PermissionAction {
+        guard live, id == generation else { return .stale }
+        if !granted { _ = stop(); return .denied }; return .start
+    }
+    static func playbackMustStop(categorySetupEvent: Bool, routeLost: Bool, sameOutput: Bool, stereoPermitted: Bool) -> Bool {
+        routeLost || !sameOutput || !stereoPermitted || !categorySetupEvent
+    }
+    static func diskFits(available: Int, rate: Double, channels: Int) -> Bool {
+        guard rate.isFinite, (8_000...192_000).contains(rate), (1...4).contains(channels) else { return false }
+        return available >= Int(rate*65)*channels*2 + 2_000_000
+    }
+}
+struct VerifiedAudioSource {
+    private(set) var route: AudioRouteLog?
+    mutating func firstBuffer(_ snapshot: AudioRouteLog) { if route == nil { route = snapshot } }
+}

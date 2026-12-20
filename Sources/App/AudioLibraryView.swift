@@ -79,6 +79,9 @@ struct AudioLibraryScreen: View {
 private struct SavedCaptureDetail: View {
     let entry: SavedAudioCapture
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var diary: DiaryModel
+    @State private var referenceSessionID: UUID?
+    @State private var referenceRunID: UUID?
     @State private var raw = ""
     @State private var summary = ""
     @State private var withAudio = false
@@ -94,6 +97,32 @@ private struct SavedCaptureDetail: View {
                     if !summary.isEmpty { Text(summary) }
                     if !raw.isEmpty {
                         DisclosureGroup("Показать технические данные") { Text(raw).font(.caption.monospaced()).textSelection(.enabled) }
+                    }
+                }
+                if !diary.sessions.isEmpty {
+                    Section {
+                        DisclosureGroup("Сопоставить с наблюдением без записи") {
+                            Picker("Серия дневника", selection: $referenceSessionID) {
+                                Text("Не выбрана").tag(nil as UUID?)
+                                ForEach(diary.sessions, id: \.id) { session in
+                                    Text(session.createdAt.formatted(date: .abbreviated, time: .shortened)).tag(Optional(session.id))
+                                }
+                            }.onChange(of: referenceSessionID) { _,_ in referenceRunID = nil }
+                            if let id = referenceSessionID, let s = diary.session(id) {
+                                Picker("Прогон без захвата", selection: $referenceRunID) {
+                                    Text("Не выбран").tag(nil as UUID?)
+                                    ForEach(s.runs, id: \.id) { run in
+                                        Text(run.createdAt.formatted(date: .omitted, time: .standard) + " · " + run.mode.label + " · " + uiSeconds(run.observedSeconds)).tag(Optional(run.id))
+                                    }
+                                }
+                                if let chosen = s.runs.first(where: { $0.id == referenceRunID }) {
+                                    Text("Без записи: " + [chosen.mode.label, chosen.side.label, chosen.connection.label, chosen.conditions.room, chosen.conditions.rightTip].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    Text("Наблюдал: " + uiSeconds(chosen.observedSeconds) + ". " + (chosen.confirmation?.label ?? "Нет подтверждения") + ". Меток: " + String(chosen.marks.count))
+                                    Text("С записью: " + summary)
+                                    Text("Не складывай эти результаты: включение записи могло изменить профиль Bluetooth. Ноль меток в WAV не означает тишину.").font(.caption)
+                                }
+                            }
+                        }
                     }
                 }
                 Section {
@@ -133,10 +162,11 @@ private struct SavedCaptureDetail: View {
         }
         if let duration = dict["duration"] as? Double { parts.append("Длительность файла: " + uiSeconds(duration)) }
         if let rate = dict["sampleRate"] as? Double { parts.append("Частота дискретизации: " + String(Int(rate)) + " Гц") }
-        if let routes = dict["routeEvents"] as? [[String:Any]], let route = routes.last,
-           let inputs = route["inputs"] as? [String], let outputs = route["outputs"] as? [String] {
-            parts.append("Вход: " + inputs.joined(separator: ", ") + ". Выход: " + outputs.joined(separator: ", "))
-        }
+        let verified = (dict["verifiedCaptureRoute"] as? [String:Any]) ??
+            (dict["routeEvents"] as? [[String:Any]])?.first { $0["event"] as? String == "Первый буфер: фактический вход подтвержден" }
+        if let route = verified, let inputs = route["inputs"] as? [String], let outputs = route["outputs"] as? [String] {
+            parts.append("Подтверждено на первом буфере. Вход: " + inputs.joined(separator: ", ") + ". Выход: " + outputs.joined(separator: ", "))
+        } else { parts.append("Маршрут записи не подтвержден. Последующие события не определяют источник WAV.") }
         if let marks = dict["marks"] as? [[String: Any]] { parts.append("Ручных меток (включая помехи): " + String(marks.count)) }
         if let channels = dict["summaries"] as? [[String: Any]] {
             for (i,c) in channels.enumerated() {

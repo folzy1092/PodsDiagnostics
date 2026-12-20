@@ -21,7 +21,16 @@ final class PodsAudioController: ObservableObject {
     var context = AudioCaptureContext()
     var isBusy: Bool { phase != .idle && phase != .review }
     private var wanted: AudioInputChoice = .bluetooth, probeOnly = false, didConfirmInput = false
-    private var token = UUID(), begun: UInt64 = 0, firstHost: UInt64 = 0
+    private var gate = AudioAttemptGate(), begun: UInt64 = 0, firstHost: UInt64 = 0
+    private var token: UUID { gate.generation }
+    private var verified = VerifiedAudioSource()
+    var verifiedCaptureRoute: AudioRouteLog? { verified.route }
+    private let micPermission: @MainActor () async -> Bool
+    init(micPermission: @escaping @MainActor () async -> Bool = {
+        await withCheckedContinuation { reply in
+            AVAudioApplication.requestRecordPermission { reply.resume(returning: $0) }
+        }
+    }) { self.micPermission = micPermission }
     private var logs: [AudioRouteLog] = [], watch: [NSObjectProtocol] = []
     private var engine: AVAudioEngine?, player: AVAudioPlayerNode?, writer: CaptureWriter?, fifo: CaptureFIFO?
     private var tapInstalled = false, active = false
@@ -82,7 +91,7 @@ final class PodsAudioController: ObservableObject {
         if phase == .playing {
             // Own setup may have queued category-change notifications. Every other
             // notification during generation invalidates this trial even if UIDs persist.
-            if lost || reason != AVAudioSession.RouteChangeReason.categoryChange.rawValue || out != currentOutputIDs || !stereoOK() {
+            if AudioAttemptGate.playbackMustStop(categorySetupEvent: reason == AVAudioSession.RouteChangeReason.categoryChange.rawValue, routeLost: lost, sameOutput: out == currentOutputIDs, stereoPermitted: stereoOK()) {
                 confirmedSide = nil; probeSide = nil; stop(reason: "Изменился выход", drain: false)
             }
         } else if didConfirmInput && (lost || !inputOK() || out != currentOutputIDs ||
@@ -143,7 +152,7 @@ final class PodsAudioController: ObservableObject {
     func startCapture(_ input: AudioInputChoice, probeOnly: Bool = false) {
         guard !isBusy, reviewURL == nil else { return }
         confirmedSide = nil; probeSide = nil; listen()
-        token = UUID(); let generation = token
+        let generation = gate.begin(); verified = VerifiedAudioSource()
         date = Date(); begun = clock; recordID = UUID(); wanted = input; self.probeOnly = probeOnly
         frozenContext = context; didConfirmInput = false; saved = nil; marks = []; openMark = nil
         tick = CaptureTick(); firstHost = 0; synchronizationExact = false; logs = []
@@ -152,12 +161,11 @@ final class PodsAudioController: ObservableObject {
         deleteOnFinish = false; phase = .permission; status = "Ожидаем разрешение на микрофон"
         work = Task { [weak self] in
             guard let self else { return }
-            let allowed = await withCheckedContinuation { (reply: CheckedContinuation<Bool,Never>) in
-                AVAudioApplication.requestRecordPermission { reply.resume(returning: $0) }
-            }
-            guard self.token == generation, !Task.isCancelled else { return }
-            guard allowed else {
-                self.permissionDenied = true; self.phase = .idle; self.status = "Нет доступа к микрофону. Дневник без записи доступен."; return
+            let allowed = await self.micPermission()
+            switch self.gate.permission(generation, granted: allowed) {
+            case .stale: return
+            case .denied: self.permissionDenied = true; self.phase = .idle; self.status = "Нет доступа к микрофону. Дневник без записи доступен."; return
+            case .start: break
             }
             self.phase = .routing
             do { try await self.beginCapture(generation) }
@@ -217,7 +225,7 @@ final class PodsAudioController: ObservableObject {
         if !probeOnly {
             let dir = try Self.folder("Review"), url = dir.appendingPathComponent(recordID.uuidString + ".wav")
             if let free = try? dir.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity,
-               free < Int(rate*65)*channels*2 + 2_000_000 { throw AudioDiagnosticError.reason("Недостаточно места для WAV.") }
+               !AudioAttemptGate.diskFits(available: free, rate: rate, channels: channels) { throw AudioDiagnosticError.reason("Недостаточно места для WAV.") }
             wav = url
             let writer = CaptureWriter(url: url, fifo: ring); self.writer = writer
             try await writer.open()
@@ -241,6 +249,7 @@ final class PodsAudioController: ObservableObject {
                     if delta(waiting) > 3 { throw AudioDiagnosticError.reason("За 3 с не пришел первый аудиобуфер.") }; continue
                 }
                 snapshot("Первый буфер: фактический вход подтвержден")
+                if let confirmed = logs.last { verified.firstBuffer(confirmed) }
                 didConfirmInput = true
                 if probeOnly { stop(reason: "Вход подтвержден при первом буфере. Аудио не сохранялось.", drain: false); return }
                 phase = .calibration
@@ -271,8 +280,8 @@ final class PodsAudioController: ObservableObject {
     }
     func stop() { stop(reason: "Остановлено пользователем", drain: true) }
     private func stop(reason: String, drain: Bool) {
-        guard isBusy, phase != .stopping else { return }
-        phase = .stopping; token = UUID(); work?.cancel(); work = nil; lastStop = reason; status = reason
+        guard isBusy, phase != .stopping, gate.stop() else { return }
+        phase = .stopping; work?.cancel(); work = nil; lastStop = reason; status = reason
         if inFlightTone != nil { probeSide = nil; confirmedSide = nil }
         player?.stop(); player?.reset(); engine?.stop()
         if tapInstalled { engine?.inputNode.removeTap(onBus: 0); tapInstalled = false }
@@ -320,7 +329,7 @@ final class PodsAudioController: ObservableObject {
     }
     func discard() {
         if isBusy { deleteOnFinish = true; stop(reason: "Попытка отменена", drain: false); return }
-        token = UUID(); analysisWork?.cancel(); analysisWork = nil
+        gate.retireReview(); analysisWork?.cancel(); analysisWork = nil
         if let reviewURL, saved == nil { try? FileManager.default.removeItem(at: reviewURL) }
         reviewURL = nil; reportURL = nil; analysis = nil; saved = nil; marks = []; phase = .idle
     }
@@ -351,7 +360,7 @@ final class PodsAudioController: ObservableObject {
         guard toneRouteConfirmed else { status = "Сначала проверь и подтверди выбранный выход."; return }
         guard kind == .probe || confirmedSide == side else { status = "Сначала проверь тон на этой стороне."; return }
         if kind == .probe { probeSide = nil; confirmedSide = nil }
-        listen(); token = UUID(); let gen = token; begun = clock; logs = []; inFlightTone = kind; toneSide = side
+        listen(); let gen = gate.begin(); begun = clock; logs = []; inFlightTone = kind; toneSide = side
         rattleTimes = []; phase = .routing
         do {
             let s = session(); try s.setCategory(.playback, mode: .default); try s.setActive(true); active = true
@@ -399,7 +408,7 @@ private struct SavedChannelSummary: Codable {
 }
 private struct SavedAudioMetadata: Codable {
     let schemaVersion: Int, id: UUID, created: Date, actualOS: String, build: String
-    let requestedInput: AudioInputChoice, context: AudioCaptureContext, routeEvents: [AudioRouteLog]
+    let requestedInput: AudioInputChoice, context: AudioCaptureContext, verifiedCaptureRoute: AudioRouteLog?, routeEvents: [AudioRouteLog]
     let sampleRate: Double, channels: Int, format: String, timeBase: String
     let duration: Double, calibration: AudioSpan, observation: AudioSpan?
     let firstBufferOffsetFromRequestSeconds: Double?, approximateSync: Bool
@@ -432,7 +441,7 @@ extension PodsAudioController {
             candidatePeaks: c.candidates, groups: c.groups, matches: PodsSignal.matches(peaks: c.candidates, marks: marks, duration: elapsed)) }
         let meta = SavedAudioMetadata(schemaVersion: 1, id: recordID, created: date, actualOS: UIDevice.current.systemVersion,
             build: Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "?", requestedInput: wanted,
-            context: frozenContext, routeEvents: logs, sampleRate: actualRate, channels: actualChannels,
+            context: frozenContext, verifiedCaptureRoute: verified.route, routeEvents: logs, sampleRate: actualRate, channels: actualChannels,
             format: "WAV PCM signed 16-bit LE; Float32 input converted by AVAudioFile; analysis from stored PCM; no normalization",
             timeBase: "Seconds from first audio frame; calibration precedes observation. Gap padding is not measured silence.",
             duration: elapsed, calibration: .init(start: 0, end: min(5,elapsed)), observation: elapsed > 5 ? .init(start: 5, end: elapsed) : nil,

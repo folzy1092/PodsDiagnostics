@@ -57,6 +57,30 @@ final class PodsAudioTests: XCTestCase {
             XCTAssertEqual(AudioPolicy.stereoAllowed(headphonesOnly: hp, outputChannels: channels, mono: mono), hp && channels == 2 && !mono)
         } } }
     }
+    func testT11T13StalePermissionAndRepeatedStopNoResumption() {
+        var g = AudioAttemptGate()
+        let old = g.begin()
+        XCTAssertTrue(g.stop()); XCTAssertFalse(g.stop())
+        let now = g.begin()
+        XCTAssertEqual(g.permission(old, granted:true), .stale)
+        XCTAssertEqual(g.permission(now, granted:false), .denied)
+        XCTAssertFalse(g.live); XCTAssertFalse(g.stop())
+        let next = g.begin()
+        XCTAssertEqual(g.permission(next, granted:true), .start)
+        XCTAssertTrue(AudioAttemptGate.playbackMustStop(categorySetupEvent:false, routeLost:true, sameOutput:false, stereoPermitted:false))
+        XCTAssertTrue(g.stop()); XCTAssertFalse(g.stop()); XCTAssertNotEqual(g.generation, next)
+        XCTAssertFalse(AudioAttemptGate.diskFits(available:1,rate:48000,channels:2))
+        XCTAssertTrue(AudioAttemptGate.diskFits(available:30_000_000,rate:48000,channels:2))
+    }
+    func testPersistedSourceCannotBecomeNewInputAfterRouteLoss() {
+        func log(_ name: String) -> AudioRouteLog {
+            .init(seconds:1,event:"verified",requested:"Bluetooth",inputs:[name],outputs:[],category:"test",mode:"test",options:0,rate:16000,inputChannels:1,outputChannels:0,ioSeconds:0.01)
+        }
+        var source = VerifiedAudioSource()
+        source.firstBuffer(log("Bluetooth HFP"))
+        source.firstBuffer(log("Built-in Mic"))
+        XCTAssertEqual(source.route?.inputs, ["Bluetooth HFP"])
+    }
     func testT12ToneIsBoundedFiniteSilentOnOtherChannelAndNeverLoops() {
         for kind in ToneKind.allCases {
             for side in ToneSide.allCases {
