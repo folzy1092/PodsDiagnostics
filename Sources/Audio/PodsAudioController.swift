@@ -11,12 +11,17 @@ import Darwin
 final class PodsAudioController: ObservableObject {
     @Published private(set) var phase: PodsAudioPhase = .idle
     @Published private(set) var status = "Требует проверки на устройстве"
-    @Published private(set) var elapsed = 0.0, rmsDB = -120.0
+    @Published private(set) var elapsed = 0.0
+    @Published private(set) var rmsDB = -120.0
     @Published private(set) var routeText = "Маршрут пока не проверен"
     @Published private(set) var permissionDenied = false
-    @Published private(set) var probeSide: ToneSide?, confirmedSide: ToneSide?
-    @Published private(set) var analysis: PodsAnalysis?, reviewURL: URL?, reportURL: URL?
-    @Published private(set) var marks: [AudioManualMark] = [], rattleTimes: [Double] = []
+    @Published private(set) var probeSide: ToneSide?
+    @Published private(set) var confirmedSide: ToneSide?
+    @Published private(set) var analysis: PodsAnalysis?
+    @Published private(set) var reviewURL: URL?
+    @Published private(set) var reportURL: URL?
+    @Published private(set) var marks: [AudioManualMark] = []
+    @Published private(set) var rattleTimes: [Double] = []
     @Published private(set) var synchronizationExact = false
     var context = AudioCaptureContext()
     var isBusy: Bool { phase != .idle && phase != .review }
@@ -41,7 +46,8 @@ final class PodsAudioController: ObservableObject {
     private var inFlightTone: ToneKind?, toneStart: UInt64 = 0, toneSide: ToneSide?
     private var openMark: UUID?, deleteOnFinish = false
     @Published private(set) var detector = AudioDetectorParameters()
-    @Published private(set) var pendingToneOutputName: String?, toneRouteConfirmed = false
+    @Published private(set) var pendingToneOutputName: String?
+    @Published private(set) var toneRouteConfirmed = false
     private var requestedToneUIDs: [String] = []
     var hasRouteLog: Bool { !logs.isEmpty }
     private var clock: UInt64 { mach_absolute_time() }
