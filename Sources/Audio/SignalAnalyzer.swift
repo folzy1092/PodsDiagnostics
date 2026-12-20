@@ -46,19 +46,30 @@ enum PodsSignal {
         let a = nums.sorted(), n = a.count
         return n == 0 ? 0 : (n % 2 == 1 ? a[n/2] : (a[n/2-1] + a[n/2])/2)
     }
-    static func matches(peaks: [Double], marks: [AudioManualMark], duration: Double, hideNoise: Bool = true) -> AudioMatches? {
+    static func matches(peaks: [Double], marks: [AudioManualMark], duration: Double, hideNoise: Bool = true, gaps: [AudioSpan] = []) -> AudioMatches? {
         let noises = marks.filter { $0.kind == .noise }
         func clean(_ t: Double) -> Bool {
             !hideNoise || !noises.contains { t >= $0.start - 0.25 && t <= ($0.end ?? $0.start) + 0.25 }
         }
-        let human = marks.filter { $0.kind != .noise }
-        guard !human.isEmpty, duration > 5 else { return nil }
+        let reported = marks.filter { $0.kind != .noise }
+        guard !reported.isEmpty, duration.isFinite, duration > 5 else { return nil }
+        func intersectsGap(_ start: Double, _ end: Double) -> Bool {
+            gaps.contains { start < $0.end && end >= $0.start }
+        }
+        // Never treat missing samples as evidence against a manual observation.
+        let human = reported.filter { mark in
+            let end = mark.end ?? mark.start
+            return mark.start >= 5 && mark.start < duration && end >= mark.start &&
+                end <= duration && !intersectsGap(mark.start, end)
+        }
         var found = Set<UUID>(), result = AudioMatches()
-        let touches = marks.flatMap { [$0.start] + ($0.end.map { [$0] } ?? []) }
-        for peak in peaks where peak >= 5 && clean(peak) {
+        result.excludedMarks = reported.count - human.count
+        let touches = marks.flatMap { [$0.start] + ($0.incomplete ? [] : ($0.end.map { [$0] } ?? [])) }
+        for peak in peaks where peak >= 5 && peak < duration && clean(peak) && !intersectsGap(peak, peak) {
             if touches.contains(where: { abs(peak - $0) <= 0.15 }) { result.nearTouch += 1 }
             let candidates = human.compactMap { mark -> (UUID, Double)? in
                 let upper = mark.end ?? mark.start
+                guard !intersectsGap(min(peak, mark.start), max(peak, upper)) else { return nil }
                 let distance = max(0, max(mark.start - peak, peak - upper))
                 return distance <= 0.5 ? (mark.id, distance) : nil
             }
@@ -116,21 +127,27 @@ final class AudioChannelScanner {
             Self.addColumn(t, Array(spec.prefix(bins)), to: &result.lowSpectrum); nextLow += lowFFT/4
         }
         let baseline = max(1, Int(params.baselineSeconds * rate/Double(short)))
-        while nextShort + short <= end {
+        // A rounded 8 ms window need not divide five seconds (e.g. 44.1 kHz).
+        // End the last calibration window exactly at the first observation sample.
+        let boundary = Int((5 * rate).rounded(.up))
+        while nextShort < end {
+            let count = nextShort < boundary ? min(short, boundary - nextShort) : short
+            guard nextShort + count <= end else { break }
             var power = 0.0, impact = 0.0, impactIndex = 0
-            for (i, sample) in view(nextShort, short).enumerated() {
+            for (i, sample) in view(nextShort, count).enumerated() {
                 let delta = Double(sample - (previous ?? sample)); power += delta*delta
                 if abs(delta) > impact { impact = abs(delta); impactIndex = i }; previous = sample
             }
-            let energy = PodsSignal.db(sqrt(power/Double(short)))
+            let energy = PodsSignal.db(sqrt(power/Double(count)))
             if history.count >= baseline, energy > params.floorDB {
                 let mid = PodsSignal.median(history), mad = PodsSignal.median(history.map { abs($0 - mid) })
                 if energy - mid > max(params.thresholdDB, params.madScale * mad) {
                     let time = Double(nextShort + impactIndex)/rate
                     result.peaks.append(time)
-                    if time - lastPeak >= params.mergeSeconds || result.candidates.isEmpty {
+                    let newSegment = !lastPeak.isFinite || (lastPeak < 5 && time >= 5)
+                    if newSegment || time - lastPeak >= params.mergeSeconds || result.candidates.isEmpty {
                         result.candidates.append(time); lastStrength = energy
-                        if let last = result.groups.last, time - last.end <= params.groupSeconds {
+                        if !newSegment, let last = result.groups.last, time - last.end <= params.groupSeconds {
                             result.groups[result.groups.count-1].end = time
                         } else { result.groups.append(.init(start: time, end: time)) }
                     } else {
@@ -140,7 +157,7 @@ final class AudioChannelScanner {
                     lastPeak = time
                 }
             }
-            if history.count >= baseline { history.removeFirst() }; history.append(energy); nextShort += short
+            if history.count >= baseline { history.removeFirst() }; history.append(energy); nextShort += count
         }
         let consumed = min(nextLevel, nextWave, nextFFT, nextLow, nextShort)
         if consumed > base { data.removeFirst(consumed-base); base = consumed }
