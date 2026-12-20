@@ -117,7 +117,8 @@ private struct SavedCaptureDetail: View {
                                 }
                                 if let chosen = s.runs.first(where: { $0.id == referenceRunID }) {
                                     Text("Без записи: " + [chosen.mode.label, chosen.side.label, chosen.connection.label, chosen.conditions.room, chosen.conditions.rightTip].filter { !$0.isEmpty }.joined(separator: " · "))
-                                    Text("Наблюдал: " + uiSeconds(chosen.observedSeconds) + ". " + (chosen.confirmation?.label ?? "Нет подтверждения") + ". Меток: " + String(chosen.marks.count))
+                                    let answer = chosen.confirmation?.label ?? "Нет подтверждения"
+                                    Text(verbatim: "Наблюдал: \(uiSeconds(chosen.observedSeconds)). \(answer). Меток: \(chosen.marks.count)")
                                     Text("С записью: " + summary)
                                     Text("Не складывай эти результаты: включение записи могло изменить профиль Bluetooth. Ноль меток в WAV не означает тишину.").font(.caption)
                                 }
