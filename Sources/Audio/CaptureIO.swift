@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import AVFAudio
 import AudioToolbox
 import Foundation
@@ -76,7 +76,9 @@ actor CaptureWriter {
             AVNumberOfChannelsKey: fifo.channels, AVLinearPCMBitDepthKey: 16,
             AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
         file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        #if os(iOS)
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+        #endif
         guard let format = file?.processingFormat, let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(fifo.size)) else {
             throw AudioDiagnosticError.reason("Не удалось подготовить PCM.")
         }
