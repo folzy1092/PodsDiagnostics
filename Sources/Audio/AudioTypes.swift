@@ -37,7 +37,7 @@ struct AudioChannelAnalysis {
     var clippedSamples = 0
 }
 struct AudioMatches: Codable {
-    var matchedMarks = 0, unmatchedMarks = 0, outsidePeaks = 0, nearTouch = 0
+    var matchedMarks = 0, unmatchedMarks = 0, outsidePeaks = 0, nearTouch = 0, excludedMarks = 0
 }
 struct PodsAnalysis {
     let rate: Double, duration: Double, channels: [AudioChannelAnalysis], gaps: [AudioSpan], maxHz: Double, lowMaxHz: Double
@@ -58,7 +58,7 @@ enum AudioDiagnosticError: Error, LocalizedError {
     var errorDescription: String? { if case let .reason(text) = self { return text }; return nil }
 }
 enum AudioPolicy {
-    static func inputMatches(expected: String, actual: [String]) -> Bool { actual.count == 1 && actual[0] == expected }
+    static func inputMatches(expected: String, actual: [String]) -> Bool { !expected.isEmpty && actual.count == 1 && actual[0] == expected }
     static func stereoAllowed(headphonesOnly: Bool, outputChannels: Int, mono: Bool) -> Bool {
         headphonesOnly && outputChannels == 2 && !mono
     }
