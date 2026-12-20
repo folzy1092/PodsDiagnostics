@@ -31,7 +31,9 @@ struct AnalysisSections: View {
                 if marks.isEmpty { Text("Ручных меток нет. Это не означает тишину.") }
                 ForEach(marks) { mark in
                     let label = mark.kind == .noise ? "Помеха" : mark.kind == .click ? "Один щелчок" : "Серия"
-                    Text(label + " · " + uiSeconds(mark.start) + (mark.end.map { " → " + uiSeconds($0) } ?? "") + (mark.incomplete ? " · неполная граница" : ""))
+                    let end = mark.end.map { " → " + uiSeconds($0) } ?? ""
+                    let suffix = mark.incomplete ? " · неполная граница" : ""
+                    Text(verbatim: "\(label) · \(uiSeconds(mark.start))\(end)\(suffix)")
                 }
                 Toggle("Не учитывать пики рядом с помехой", isOn: $hideNoise).disabled(saved)
                 if let match = PodsSignal.matches(peaks: channel.candidates, marks: marks, duration: result.duration, hideNoise: hideNoise, gaps: result.gaps) {
