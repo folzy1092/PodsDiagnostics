@@ -16,6 +16,7 @@ struct CaptureScreen: View {
     @AppStorage("pods.manualMicReminder") private var reminder = ""
     @State private var confirmDiscard = false
     @State private var kept = false
+    @State private var hideNoise = true
     @State private var thresholdDB = 10.0
     @State private var share: ExportBatch?
     @State private var shareDir: URL?
@@ -63,11 +64,11 @@ struct CaptureScreen: View {
             }
             if audio.phase == .review {
                 Text(audio.synchronizationExact ? "Метки привязаны к часам первого аудиобуфера." : "Синхронизация приблизительная.")
-                if let result = audio.analysis { AnalysisSections(result: result, marks: audio.marks, parameters: audio.detector) }
+                if let result = audio.analysis { AnalysisSections(result: result, marks: audio.marks, parameters: audio.detector, hideNoise: $hideNoise, saved: kept) }
                 Section {
                     if audio.reviewURL != nil {
                         Button(kept ? "Запись сохранена в истории" : "Оставить WAV и результаты на iPhone") {
-                            do { _ = try audio.keepRecording(); kept = true }
+                            do { _ = try audio.keepRecording(hideNoise: hideNoise); kept = true }
                             catch { diary.problem = IdentifiedMessage(text: error.localizedDescription) }
                         }.disabled(kept || audio.analysis == nil)
                         if !kept {
@@ -147,7 +148,7 @@ struct CaptureScreen: View {
             reportedMicSide: input == .phone ? "Не применяется" : reported,
             originalMicSetting: input == .phone ? "Не применяется" : original, conditions: conditions)
         if input != .phone, reported != micChoices[0], reported != original { reminder = original }
-        kept = false; thresholdDB = 10; audio.startCapture(input, probeOnly: probe)
+        kept = false; thresholdDB = 10; hideNoise = true; audio.startCapture(input, probeOnly: probe)
     }
 
     private func exportRoute() {
@@ -227,6 +228,9 @@ struct ChannelsScreen: View {
             }.buttonStyle(.borderedProminent).tint(.red).padding().background(.bar)
         }
         .navigationTitle("Проверка каналов").navigationBarTitleDisplayMode(.inline)
-        .onDisappear { audio.stop(); audio.discard() }
+        .onAppear { audio.resetToneCheck() }
+        .onChange(of: ready) { if !ready { audio.resetToneCheck() } }
+        .onChange(of: side) { audio.resetToneCheck() }
+        .onDisappear { audio.resetToneCheck() }
     }
 }
